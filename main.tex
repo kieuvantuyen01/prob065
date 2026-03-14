@@ -1,0 +1,1072 @@
+\documentclass[12pt,a4paper]{article}
+
+% ── Packages ─────────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T5]{fontenc}
+\usepackage[vietnamese,english]{babel}
+\usepackage{lmodern}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{array, booktabs, multirow}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\tcbuselibrary{theorems, skins, breakable}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{enumitem}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{tikz}
+\usetikzlibrary{matrix, positioning, arrows.meta}
+
+% ── Theorem environments ──────────────────────────────────────────────────────
+\theoremstyle{definition}
+\newtheorem{definition}{Định nghĩa}[section]
+\newtheorem{example}{Ví dụ}[section]
+\newtheorem{remark}{Nhận xét}[section]
+
+% ── Coloured boxes ────────────────────────────────────────────────────────────
+\tcbset{
+  defbox/.style={
+    enhanced, breakable,
+    colback=blue!4, colframe=blue!55!black,
+    fonttitle=\bfseries, separator sign={~--~}
+  },
+  exbox/.style={
+    enhanced, breakable,
+    colback=green!4, colframe=green!50!black,
+    fonttitle=\bfseries
+  },
+  modelbox/.style={
+    enhanced, breakable,
+    colback=orange!4, colframe=orange!70!black,
+    fonttitle=\bfseries
+  },
+  algobox/.style={
+    enhanced, breakable,
+    colback=violet!4, colframe=violet!60!black,
+    fonttitle=\bfseries
+  },
+}
+
+% ── Metadata ──────────────────────────────────────────────────────────────────
+\title{%
+  \textbf{Thiết kế danh mục tài chính tối ưu}\\[2pt]
+  \large (\emph{Optimal Financial Portfolio Design} --- CSPLib prob065)\\[4pt]
+  \normalsize Mô tả bài toán, mô hình ILP và SAT
+}
+\author{%
+  Dựa trên CSPLib~\cite{csplib} và các mô hình của Flener et al.~\cite{Flener:CP04, Flener:CONS07:CDO2}
+}
+\date{Tháng 3, 2026}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Bài toán là gì?}
+\label{sec:intro}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Ý tưởng đời thường}
+
+Hãy tưởng tượng bạn là nhà quản lý quỹ đầu tư cần xây dựng nhiều danh mục
+(\emph{portfolio}) từ một tập hợp $b$ tài sản (\\emph{assets}) --- ví dụ cổ phiếu,
+trái phiếu, hoặc các gói nợ CDO (\emph{Collateralised Debt Obligation}).
+Mỗi danh mục chọn đúng $r$ tài sản (trong $b$ tài sản có sẵn).
+
+Để \textbf{đa dạng hoá rủi ro}, bạn muốn bất kỳ hai danh mục nào cũng 
+\emph{trùng nhau ít nhất có thể} --- nghĩa là số tài sản chung giữa hai
+danh mục bất kỳ phải được \emph{giảm thiểu}. Mục tiêu cụ thể:
+\emph{cực tiểu hoá số tài sản chung lớn nhất} giữa mọi cặp danh mục.
+
+Bài toán này được gọi là \textbf{OPD} (\emph{Optimal Portfolio Design})~\cite{Flener:CP04},
+và ban đầu xuất hiện trong lĩnh vực thiết kế các giao dịch
+\textbf{CDO bình phương} (\emph{CDO Squared}, ký hiệu CDO$^2$)~\cite{Flener:CONS07:CDO2}.
+
+\subsection{Phát biểu hình thức}
+
+\begin{tcolorbox}[defbox, title={Bài toán: Optimal Portfolio Design (OPD)}]
+\textbf{Đầu vào:} Bộ ba số nguyên dương $\langle v, b, r \rangle$ với $r \leq b$.
+
+\medskip
+\textbf{Đầu ra:} Tìm ma trận nhị phân $M$ cỡ $v \times b$ (các phần tử $m_{ij} \in \{0,1\}$) sao cho:
+\begin{enumerate}[nosep]
+  \item Mỗi hàng có đúng $r$ phần tử bằng $1$:
+    \[
+      \sum_{j=1}^{b} m_{ij} = r, \qquad \forall\, i \in [v].
+    \]
+  \item \textbf{Giá trị $\lambda$} --- tích vô hướng lớn nhất giữa mọi cặp hàng khác nhau ---
+    được \textbf{cực tiểu hoá}:
+    \[
+      \lambda^* \;=\; \min_{M}\;\max_{1 \leq i_1 < i_2 \leq v}\;
+        \sum_{j=1}^{b} m_{i_1 j}\cdot m_{i_2 j}.
+    \]
+\end{enumerate}
+\end{tcolorbox}
+
+\begin{remark}
+\textbf{Cách nhìn tập hợp:} Mỗi hàng $i$ biểu diễn một tập con $S_i \subseteq \{1,\ldots,b\}$
+với $|S_i| = r$. Tích vô hướng giữa hàng $i_1$ và $i_2$ chính là
+$|S_{i_1} \cap S_{i_2}|$. Do đó, bài toán tương đương: tìm $v$ tập con cỡ $r$ của
+$\{1,\ldots,b\}$ sao cho \emph{giao lớn nhất} giữa hai tập bất kỳ là nhỏ nhất.
+\end{remark}
+
+\begin{remark}
+\textbf{Mối liên hệ với BIBD.}
+Bài toán BIBD (Balanced Incomplete Block Design, CSPLib prob028) yêu cầu
+mọi cặp hàng có tích vô hướng \emph{bằng đúng} $\lambda$. OPD là phiên bản
+\emph{tối ưu hoá} --- chỉ yêu cầu $\leq \lambda$ và cực tiểu hoá $\lambda$.
+Một BIBD$(v,b,r,\lambda)$ tồn tại thì $\lambda$ đó cũng là nghiệm tối ưu
+của OPD$\langle v,b,r \rangle$.
+\end{remark}
+
+\subsection{Cận dưới cho $\lambda$}
+
+Sivertsson và Flener~\cite{Sivertsson:MSc05, Flener:AOC08} đã chứng minh
+cận dưới sau cho $\lambda^*$. Đặt:
+
+\[
+  q = \left\lfloor \frac{rv}{b} \right\rfloor, \qquad
+  s = rv \bmod b.
+\]
+
+Khi đó:
+\[
+  \lambda^* \;\geq\; \left\lceil \frac{(q+1)^2 s + q^2(b-s) - rv}{v(v-1)} \right\rceil.
+\]
+
+\emph{Giải thích trực quan:} Cận dưới này xuất phát từ phân bổ đều nhất
+có thể của $rv$ phần tử ``$1$'' vào $b$ cột: nếu mỗi cột có xấp xỉ
+$rv/b$ phần tử ``$1$'', thì giao giữa các hàng không thể nhỏ hơn giá trị trên.
+Trong nhiều trường hợp, cận dưới này đạt được (tight).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Ví dụ minh hoạ chi tiết}
+\label{sec:example}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{tcolorbox}[exbox, title={Ví dụ 1: OPD$\langle 4, 6, 3 \rangle$}]
+
+$v=4$ danh mục, $b=6$ tài sản, mỗi danh mục chọn $r=3$ tài sản.
+
+\medskip
+\textbf{Ma trận nghiệm:}
+
+\begin{center}
+\begin{tabular}{c|cccccc|c}
+  \toprule
+  & $a_1$ & $a_2$ & $a_3$ & $a_4$ & $a_5$ & $a_6$ & Tổng hàng \\
+  \midrule
+  $S_1$ & 1 & 1 & 1 & 0 & 0 & 0 & 3 \\
+  $S_2$ & 1 & 0 & 0 & 1 & 1 & 0 & 3 \\
+  $S_3$ & 0 & 1 & 0 & 1 & 0 & 1 & 3 \\
+  $S_4$ & 0 & 0 & 1 & 0 & 1 & 1 & 3 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Dạng tập hợp:}
+$S_1 = \{1,2,3\}$, $S_2 = \{1,4,5\}$, $S_3 = \{2,4,6\}$, $S_4 = \{3,5,6\}$.
+
+\medskip
+\textbf{Kiểm tra tích vô hướng (= số phần tử giao):}
+\begin{itemize}[nosep]
+  \item $S_1 \cdot S_2 = |S_1 \cap S_2| = |\{1\}| = 1$
+  \item $S_1 \cdot S_3 = |\{2\}| = 1$
+  \item $S_1 \cdot S_4 = |\{3\}| = 1$
+  \item $S_2 \cdot S_3 = |\{4\}| = 1$
+  \item $S_2 \cdot S_4 = |\{5\}| = 1$
+  \item $S_3 \cdot S_4 = |\{6\}| = 1$
+\end{itemize}
+
+$\Rightarrow \lambda = \max = 1$. Đây thực chất là BIBD$(4,6,3,1)$.
+
+\medskip
+\textbf{Kiểm tra cận dưới:}
+$rv = 12$, $q = \lfloor 12/6 \rfloor = 2$, $s = 0$.
+$\text{lb} = \lceil (4 \cdot 0 + 4 \cdot 6 - 12) / 12 \rceil = \lceil 12/12 \rceil = 1$.
+$\lambda = 1 = \text{lb}$ --- cận dưới đạt được! \checkmark
+
+\end{tcolorbox}
+
+\begin{tcolorbox}[exbox, title={Ví dụ 2: OPD$\langle 6, 50, 25 \rangle$ --- Instance tài chính}]
+
+Đây là một instance từ bộ benchmark~\cite{Flener:CONS07:CDO2}:
+$v=6$ danh mục, $b=50$ tài sản, mỗi danh mục chọn $r=25$ tài sản.
+
+\medskip
+\textbf{Cận dưới:} $rv = 150$, $q = 3$, $s = 0$.
+$\text{lb} = \lceil (9 \cdot 0 + 9 \cdot 50 - 150) / 30 \rceil = \lceil 300/30 \rceil = 10$.
+
+\textbf{Kết quả đã biết:} $\lambda^* = 10$ --- cận dưới đạt được.
+
+\medskip
+\textbf{Ý nghĩa thực tế:} Với $50$ tài sản CDO và $6$ danh mục CDO$^2$,
+mỗi danh mục chọn đúng $25$ tài sản, thiết kế tối ưu đảm bảo rằng
+hai danh mục bất kỳ chỉ chia sẻ tối đa $10$ tài sản chung --- giảm thiểu
+rủi ro tương quan (\emph{correlation risk}).
+
+\end{tcolorbox}
+
+\begin{tcolorbox}[exbox, title={Ví dụ 3: Nghiệm không tối ưu --- minh hoạ $\lambda$ chưa tốt}]
+
+Vẫn OPD$\langle 4, 6, 3 \rangle$ nhưng chọn sai:
+
+\begin{center}
+\begin{tabular}{c|cccccc|c}
+  \toprule
+  & $a_1$ & $a_2$ & $a_3$ & $a_4$ & $a_5$ & $a_6$ & Tổng hàng \\
+  \midrule
+  $S_1$ & 1 & 1 & 1 & 0 & 0 & 0 & 3 \\
+  $S_2$ & 1 & 1 & 0 & 1 & 0 & 0 & 3 \\
+  $S_3$ & 0 & 1 & 1 & 0 & 1 & 0 & 3 \\
+  $S_4$ & 0 & 0 & 1 & 1 & 0 & 1 & 3 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Kiểm tra:}
+$S_1 \cdot S_2 = |\{1,2\}| = \textcolor{red}{2}$,
+$S_1 \cdot S_3 = |\{2,3\}| = \textcolor{red}{2}$.
+
+$\Rightarrow \lambda = 2 > 1 = \lambda^*$.
+Nghiệm này hợp lệ (mỗi hàng có tổng đúng $3$) nhưng \textbf{không tối ưu} ---
+hai danh mục trùng nhau quá nhiều tài sản.
+
+\end{tcolorbox}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Các ràng buộc chính}
+\label{sec:constraints}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Mô hình hoá bằng \textbf{ma trận $v \times b$}: hàng $i$ = danh mục thứ $i$,
+cột $j$ = tài sản thứ $j$, ô $(i,j)$ chứa $m_{ij} \in \{0,1\}$.
+
+\begin{enumerate}[label=\textbf{C\arabic*.}]
+
+  \item \textbf{Ràng buộc tổng hàng} (\emph{Row sum}):
+    Mỗi danh mục chọn đúng $r$ tài sản.
+    \[
+      \sum_{j=1}^{b} m_{ij} = r, \qquad \forall\, i \in [v].
+    \]
+
+  \item \textbf{Ràng buộc tích vô hướng} (ràng buộc cốt lõi):
+    Tích vô hướng giữa hai hàng bất kỳ không vượt quá $\lambda$:
+    \[
+      \sum_{j=1}^{b} m_{i_1 j} \cdot m_{i_2 j} \leq \lambda,
+      \qquad \forall\, 1 \leq i_1 < i_2 \leq v.
+    \]
+    Có $\binom{v}{2}$ ràng buộc như vậy.
+
+  \item \textbf{Hàm mục tiêu:}
+    \[
+      \min\; \lambda.
+    \]
+
+  \item \textbf{Phá đối xứng hàng} (\emph{Row symmetry breaking}):
+    Hoán vị thứ tự các hàng không thay đổi nghiệm (chỉ đổi tên danh mục).
+    Để loại bỏ $v!$ nghiệm tương đương, ta ép:
+    \[
+      w_1 \geq_{\text{lex}} w_2 \geq_{\text{lex}} \cdots \geq_{\text{lex}} w_v.
+    \]
+
+  \item \textbf{Phá đối xứng cột} (\emph{Column symmetry breaking}):
+    Hoán vị các cột cũng không thay đổi bản chất nghiệm (chỉ đổi tên tài sản).
+    Để loại $b!$ nghiệm tương đương:
+    \[
+      c_1 \geq_{\text{lex}} c_2 \geq_{\text{lex}} \cdots \geq_{\text{lex}} c_b,
+    \]
+    trong đó $c_j$ là cột thứ $j$ (xem như vector).
+
+  \item \textbf{Cận dưới cho $\lambda$:}
+    $\lambda \geq \text{lb}(\lambda)$ theo công thức ở Mục~\ref{sec:intro},
+    giúp cắt bớt không gian tìm kiếm~\cite{Sivertsson:MSc05, Flener:AOC08}.
+
+\end{enumerate}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Mô hình quy hoạch tuyến tính nguyên (ILP)}
+\label{sec:ilp}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\begin{tcolorbox}[modelbox, title={Mô hình ILP cho OPD$\langle v, b, r \rangle$}]
+
+\textbf{Biến quyết định.}
+\[
+  m_{ij} \in \{0,1\}, \quad i \in [v],\; j \in [b].
+\]
+$m_{ij} = 1$ nếu danh mục $i$ chọn tài sản $j$.
+
+\[
+  \lambda \in \mathbb{Z}_{\geq 0}: \text{ biến mục tiêu (overlap lớn nhất).}
+\]
+
+\bigskip
+\noindent\textbf{Hàm mục tiêu:}
+\[
+  \min\; \lambda.
+\]
+
+\bigskip
+\noindent\textbf{(R1) Tổng hàng bằng $r$:}
+\[
+  \sum_{j=1}^{b} m_{ij} = r, \qquad \forall\, i \in [v].
+\]
+
+\bigskip
+\noindent\textbf{(R2) Ràng buộc tích vô hướng:}
+
+Tích vô hướng giữa hàng $i_1$ và $i_2$:
+\[
+  \text{dot}_{i_1 i_2} = \sum_{j=1}^{b} m_{i_1 j} \cdot m_{i_2 j}.
+\]
+
+Đây là tích của hai biến nhị phân --- \emph{phi tuyến}. Để tuyến tính hoá,
+đặt biến phụ $z_{i_1 i_2 j} = m_{i_1 j} \cdot m_{i_2 j}$ với ràng buộc
+McCormick chuẩn cho tích hai biến nhị phân:
+\begin{align}
+  z_{i_1 i_2 j} &\leq m_{i_1 j}, \label{eq:mc1}\\
+  z_{i_1 i_2 j} &\leq m_{i_2 j}, \label{eq:mc2}\\
+  z_{i_1 i_2 j} &\geq m_{i_1 j} + m_{i_2 j} - 1. \label{eq:mc3}
+\end{align}
+
+Ràng buộc tích vô hướng trở thành hoàn toàn tuyến tính:
+\[
+  \sum_{j=1}^{b} z_{i_1 i_2 j} \leq \lambda,
+  \qquad \forall\, 1 \leq i_1 < i_2 \leq v.
+\]
+
+\bigskip
+\noindent\textbf{(R3) Cận dưới:}
+\[
+  \lambda \geq \text{lb}(\lambda).
+\]
+
+\end{tcolorbox}
+
+\subsection{Phá đối xứng (ILP)}
+
+\noindent\textbf{(R4) Phá đối xứng hàng:}
+Biểu diễn mỗi hàng $w_i$ dưới dạng số nguyên:
+$\mathrm{val}(w_i) = \sum_{j=1}^{b} 2^{b-j} \cdot m_{ij}$.
+Ép $\mathrm{val}(w_1) \geq \mathrm{val}(w_2) \geq \cdots \geq \mathrm{val}(w_v)$.
+
+Trong thực tế, ta dùng ràng buộc lex trực tiếp trên các biến:
+với mỗi $i = 1, \ldots, v-1$, thêm bộ ràng buộc lex-chain.
+
+\medskip
+\noindent\textbf{(R5) Phá đối xứng cột} --- tương tự nhưng so sánh lex
+theo chiều cột.
+
+\subsection{Quy mô mô hình ILP}
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Thành phần & Số lượng \\
+\midrule
+Biến chính $m_{ij}$               & $vb$ \\
+Biến mục tiêu $\lambda$           & $1$ \\
+Biến tuyến tính hoá $z_{i_1 i_2 j}$ & $\binom{v}{2} \cdot b$ \\
+Ràng buộc tổng hàng               & $v$ \\
+Ràng buộc tích vô hướng           & $\binom{v}{2}$ \\
+Ràng buộc McCormick                & $3 \binom{v}{2} \cdot b$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Ví dụ:} Với instance thực tế $v=250, b=25, r=100$:
+biến chính = $6250$, biến $z$ = $\binom{250}{2} \times 25 = 778\,125$,
+ràng buộc McCormick = $2\,334\,375$.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Mô hình SAT}
+\label{sec:sat}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Vì OPD là bài toán \textbf{tối ưu hoá}, mô hình SAT giải phiên bản \textbf{quyết định}:
+``Cho $\lambda_0$ cố định, có tồn tại ma trận $v \times b$ hợp lệ với
+$\lambda \leq \lambda_0$ không?''. Để tìm $\lambda^*$ tối ưu, ta dùng
+\emph{tìm kiếm tuyến tính} giảm dần $\lambda_0$ từ cận trên cho đến khi UNSAT.
+
+\begin{tcolorbox}[modelbox, title={SAT --- Biến và ràng buộc cơ bản}]
+
+\textbf{Biến Boolean.}
+\[
+  m_{ij} \in \{\top, \bot\}, \quad i \in [v],\; j \in [b].
+\]
+$m_{ij} = \top$ khi danh mục $i$ chọn tài sản $j$.
+
+\bigskip
+\noindent\textbf{(S1) Tổng hàng bằng $r$:}
+\[
+  \mathrm{Exactly}(r,\; \{m_{i1}, m_{i2}, \ldots, m_{ib}\}),
+  \qquad \forall\, i \in [v].
+\]
+Dùng \emph{sequential counter}~\cite{sinz2005cardinality} hoặc
+\emph{totalizer}~\cite{bailleux2003totalizer} để mã hoá thành CNF.
+
+\end{tcolorbox}
+
+\subsection{Mã hoá ràng buộc tích vô hướng}
+\label{sec:sat-dot}
+
+\begin{tcolorbox}[modelbox, title={SAT --- Ràng buộc tích vô hướng $\leq \lambda_0$}]
+
+Với mỗi cặp $(i_1, i_2)$, $1 \leq i_1 < i_2 \leq v$, định nghĩa biến phụ:
+\[
+  s_{i_1 i_2 j} = m_{i_1 j} \wedge m_{i_2 j},
+  \qquad j \in [b].
+\]
+$s_{i_1 i_2 j} = \top$ khi cả hai danh mục đều chọn tài sản $j$
+(đóng góp $1$ vào tích vô hướng).
+
+\medskip
+\textbf{Channeling} (kết nối $s$ với $m$) --- 3 mệnh đề:
+\begin{itemize}[nosep]
+  \item $(\neg m_{i_1 j} \vee \neg m_{i_2 j} \vee s_{i_1 i_2 j})$
+    \quad --- nếu cả hai chọn thì $s$ phải đúng.
+  \item $(\neg s_{i_1 i_2 j} \vee m_{i_1 j})$
+    \quad --- nếu $s$ đúng thì $m_{i_1 j}$ phải đúng.
+  \item $(\neg s_{i_1 i_2 j} \vee m_{i_2 j})$
+    \quad --- nếu $s$ đúng thì $m_{i_2 j}$ phải đúng.
+\end{itemize}
+
+\medskip
+\textbf{Ràng buộc tích vô hướng:}
+\[
+  \mathrm{AtMost}\bigl(\lambda_0,\; \{s_{i_1 i_2 j}\}_{j=1}^{b}\bigr).
+\]
+Mã hoá bằng sequential counter~\cite{sinz2005cardinality}:
+đưa về $O(\lambda_0 \cdot b)$ mệnh đề và $O(\lambda_0 \cdot b)$ biến phụ
+cho mỗi cặp.
+
+\end{tcolorbox}
+
+\subsection{Phá đối xứng (SAT)}
+
+\begin{tcolorbox}[modelbox, title={SAT --- Phá đối xứng}]
+
+\textbf{(S3) Phá đối xứng hàng} bằng \emph{lex-leader}:
+\[
+  w_1 \geq_{\text{lex}} w_2 \geq_{\text{lex}} \cdots \geq_{\text{lex}} w_v.
+\]
+Mã hoá lex thứ tự giữa hai hàng liên tiếp $(w_i, w_{i+1})$ cần $O(b)$
+biến phụ và $O(b)$ mệnh đề~\cite{Flener:CONS07:CDO2}.
+
+\medskip
+\textbf{(S4) Phá đối xứng cột:}
+\[
+  c_1 \geq_{\text{lex}} c_2 \geq_{\text{lex}} \cdots \geq_{\text{lex}} c_b.
+\]
+
+\end{tcolorbox}
+
+\subsection{Từ bài toán quyết định đến tối ưu}
+\label{sec:sat-decision}
+
+Mô hình SAT ở trên giải \textbf{bài toán quyết định}:
+``Cho $\lambda_0$ cố định, có tồn tại ma trận hợp lệ với $\lambda \leq \lambda_0$?''.
+Để tìm $\lambda^*$ tối ưu, ta cần một \emph{chiến lược bọc ngoài}
+(outer loop). Phần~\ref{sec:optimisation} trình bày chi tiết ba phương pháp.
+
+\subsection{Quy mô mô hình SAT}
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Thành phần & Số lượng \\
+\midrule
+Biến chính $m_{ij}$                  & $vb$ \\
+Biến channeling $s_{i_1 i_2 j}$     & $\binom{v}{2} \cdot b$ \\
+Mệnh đề channeling                  & $3 \binom{v}{2} \cdot b$ \\
+Biến + mệnh đề cardinality          & $O(\lambda_0 \cdot b)$ mỗi cặp \\
+Biến lex (phá đối xứng)             & $O((v+b) \cdot \max(v,b))$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{So sánh ILP và SAT}
+
+\begin{table}[h!]
+\centering
+\caption{So sánh mô hình ILP và SAT cho bài toán OPD}
+\label{tab:compare}
+\begin{tabular}{@{}p{3cm}p{5cm}p{5.5cm}@{}}
+\toprule
+Tiêu chí & ILP & SAT \\
+\midrule
+Loại bài toán    & Tối ưu hoá trực tiếp ($\min \lambda$)
+                 & Quyết định (cho $\lambda_0$, tìm kiếm giảm dần) \\
+Biến chính       & $m_{ij} \in \{0,1\}$, $\lambda \in \mathbb{Z}$
+                 & $m_{ij} \in \{\top, \bot\}$ \\
+Biến phụ         & $z$ (McCormick, $\binom{v}{2} b$ biến)
+                 & $s$ (channeling) + counter \\
+Xử lý phi tuyến & McCormick linearisation
+                 & AND channeling + cardinality \\
+Phá đối xứng    & Bất đẳng thức tuyến tính
+                 & Lex-leader constraints \\
+Solver           & Gurobi, CPLEX, SCIP
+                 & Glucose, Kissat, CaDiCaL \\
+Ưu điểm          & Tích hợp $\min$ tự nhiên; LP relaxation cho cận
+                 & Incremental; learned clauses; mạnh khi $\lambda$ nhỏ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Các phương pháp tối ưu hoá (Optimisation Approaches)}
+\label{sec:optimisation}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Bài toán OPD là bài toán \emph{tối ưu} ($\min\lambda$), nhưng SAT solver
+chỉ giải bài toán \emph{quyết định}. Do đó, cần một chiến lược
+\emph{bọc ngoài} (outer loop) để chuyển bài toán tối ưu thành chuỗi
+bài toán quyết định. Phần này trình bày ba phương pháp chính:
+\textbf{Non-Incremental SAT}, \textbf{Incremental SAT}, và \textbf{MaxSAT}.
+
+% -------------------------------------------------------------------
+\subsection{Non-Incremental SAT (Giải SAT nhiều lần)}
+\label{sec:non-incremental}
+% -------------------------------------------------------------------
+
+\subsubsection{Ý tưởng}
+
+Đây là phương pháp đơn giản nhất: thử lần lượt $\lambda_0 = \text{UB},
+\text{UB}{-}1, \ldots, \text{lb}$. Tại mỗi giá trị,
+\textbf{xây dựng lại toàn bộ công thức CNF từ đầu} và gọi một SAT solver mới.
+
+\subsubsection{Quy trình chi tiết}
+
+\begin{enumerate}[nosep]
+  \item \textbf{Tiền xử lý}: Tính cận dưới $\text{lb}(\lambda)$ và cận trên
+    $\text{UB}$ (ví dụ $r$, hoặc giá trị $\lambda$ của một nghiệm heuristic).
+  \item \textbf{Vòng lặp giảm dần}: Đặt $\lambda_0 \leftarrow \text{UB}$.
+  \item Tại mỗi bước:
+  \begin{enumerate}[nosep, label=(\alph*)]
+    \item Xây dựng \textbf{CNF mới hoàn toàn}:
+      \begin{itemize}[nosep]
+        \item Biến $m_{ij}$, biến channeling $s_{i_1 i_2 j}$.
+        \item Ràng buộc Exactly-$r$ cho mỗi hàng.
+        \item $3\binom{v}{2}b$ mệnh đề channeling cho $s$.
+        \item $\mathrm{AtMost}(\lambda_0,\{s_{i_1 i_2 j}\}_{j=1}^{b})$
+          cho mỗi cặp --- dùng sequential counter.
+        \item Phá đối xứng hàng/cột.
+      \end{itemize}
+    \item Khởi tạo \textbf{SAT solver mới} và nạp CNF.
+    \item Gọi solver:
+      \begin{itemize}[nosep]
+        \item Nếu \textbf{SAT}: lưu nghiệm, giảm $\lambda_0 \leftarrow \lambda_0 - 1$.
+        \item Nếu \textbf{UNSAT}: trả về $\lambda^* = \lambda_0 + 1$, dùng nghiệm cuối.
+      \end{itemize}
+    \item \textbf{Huỷ solver} (toàn bộ trạng thái nội bộ, learned clauses bị mất).
+  \end{enumerate}
+  \item Dừng sớm nếu $\lambda_0 = \text{lb}$ và SAT (đã đạt cận dưới).
+\end{enumerate}
+
+\subsubsection{Pseudocode}
+
+\begin{algorithm}[H]
+\caption{Non-Incremental SAT cho OPD}
+\label{alg:non_incremental}
+\begin{algorithmic}[1]
+\Require Parameters $v, b, r$; cận dưới $\text{lb}$; cận trên $\text{UB}$
+\Ensure Ma trận tối ưu $M^*$, giá trị $\lambda^*$
+\State $\lambda_0 \gets \text{UB}$, $M^* \gets \texttt{None}$
+\While{$\lambda_0 \geq \text{lb}$}
+    \State $\varphi \gets \emptyset$ \Comment{Xây CNF mới từ đầu}
+    \State Thêm biến $m_{ij}$, $s_{i_1 i_2 j}$ vào $\varphi$
+    \ForAll{$i \in [v]$}
+        \State $\varphi \gets \varphi \cup \textsc{Exactly}(r,\{m_{i1},\ldots,m_{ib}\})$
+    \EndFor
+    \ForAll{$(i_1,i_2)$ với $i_1 < i_2$}
+        \State $\varphi \gets \varphi \cup \textsc{Channeling}(m_{i_1}, m_{i_2}, s_{i_1 i_2})$
+        \State $\varphi \gets \varphi \cup \textsc{AtMost}(\lambda_0, \{s_{i_1 i_2 j}\}_{j=1}^{b})$
+    \EndFor
+    \State $\varphi \gets \varphi \cup \textsc{LexOrder}(m)$ \Comment{Phá đối xứng}
+    \State solver $\gets$ \textbf{new} SAT\_Solver()
+    \State solver.add\_clauses($\varphi$)
+    \If{solver.solve() $=$ SAT}
+        \State $M^* \gets$ giải mã nghiệm từ solver
+        \State $\lambda_0 \gets \lambda_0 - 1$
+    \Else
+        \State \Return $M^*$, $\lambda^* = \lambda_0 + 1$
+    \EndIf
+    \State \textbf{delete} solver \Comment{Huỷ solver, mất learned clauses}
+\EndWhile
+\State \Return $M^*$, $\lambda^* = \text{lb}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Phân tích}
+
+\begin{itemize}[nosep]
+  \item \textbf{Số lần gọi solver}: Tối đa $\text{UB} - \text{lb} + 1$ lần.
+    Với instance thực tế, khoảng cách này thường nhỏ (vài đơn vị).
+  \item \textbf{Chi phí mỗi lần}: Xây CNF + giải SAT. Kích thước CNF chủ yếu
+    là $O(\binom{v}{2} \cdot \lambda_0 \cdot b)$ cho phần cardinality.
+  \item \textbf{Nhược điểm}: Mỗi lần gọi solver đều bắt đầu từ đầu ---
+    \textbf{mất toàn bộ learned clauses} từ lần giải trước. Lãng phí lớn vì
+    CNF giữa hai bước liên tiếp gần như giống nhau (chỉ khác $\lambda_0$).
+  \item \textbf{Ưu điểm}: Đơn giản, dễ cài đặt, không phụ thuộc API đặc thù.
+\end{itemize}
+
+
+% -------------------------------------------------------------------
+\subsection{Incremental SAT (SAT gia tăng)}
+\label{sec:incremental}
+% -------------------------------------------------------------------
+
+\subsubsection{Ý tưởng}
+
+Quan sát then chốt: khi giảm $\lambda_0$ đi 1, \textbf{phần lớn CNF không
+thay đổi} --- biến $m_{ij}$, biến $s_{i_1 i_2 j}$, mệnh đề channeling,
+ràng buộc tổng hàng, phá đối xứng đều giữ nguyên. Chỉ ràng buộc
+$\mathrm{AtMost}(\lambda_0, \ldots)$ cần siết chặt hơn.
+
+Incremental SAT \textbf{giữ nguyên solver} xuyên suốt, tận dụng:
+\begin{itemize}[nosep]
+  \item \textbf{Learned clauses}: Các mệnh đề học được vẫn hợp lệ
+    (vì chúng là hệ quả logic của các mệnh đề cố định).
+  \item \textbf{Heuristic state}: VSIDS scores, phase saving, activity, \ldots
+\end{itemize}
+
+\subsubsection{Cơ chế Assumption Literals}
+
+SAT solver hiện đại hỗ trợ cơ chế \textbf{assumption} qua giao diện
+IPASIR~\cite{balyo2016ipasir}:
+\begin{itemize}[nosep]
+  \item \texttt{solver.add\_clause(clause)}: Thêm mệnh đề \textbf{vĩnh viễn}.
+  \item \texttt{solver.solve(assumptions=[\ldots])}: Giải dưới giả thiết
+    các literal phải đúng. Khi kết thúc, assumptions tự động gỡ bỏ.
+\end{itemize}
+
+\subsubsection{Kỹ thuật: Giảm $\lambda_0$ bằng assumptions}
+
+\begin{tcolorbox}[algobox, title={Incremental SAT --- Mã hoá AtMost có điều kiện}]
+
+Thay vì xây lại $\mathrm{AtMost}(\lambda_0, \ldots)$ mỗi lần, ta xây
+\textbf{một lần} counter cho $\lambda_{\max} = \text{UB}$ và dùng assumptions
+để siết chặt.
+
+\medskip
+\textbf{Bước 1 --- Xây counter đầy đủ (một lần duy nhất):}
+
+Cho mỗi cặp $(i_1, i_2)$, dùng sequential counter trên
+$\{s_{i_1 i_2 j}\}_{j=1}^{b}$ tạo biến đếm $\sigma_{i_1 i_2, k}$
+($k = 1, \ldots, \text{UB}$) với ý nghĩa:
+\[
+  \sigma_{i_1 i_2, k} = \top
+  \;\;\Leftrightarrow\;\;
+  \sum_{j=1}^{b} s_{i_1 i_2 j} \geq k.
+\]
+
+\textbf{Bước 2 --- Siết chặt bằng assumption:}
+
+Để ép $\mathrm{AtMost}(\lambda_0, \ldots)$, ta thêm assumption:
+\[
+  \neg\sigma_{i_1 i_2, \lambda_0 + 1}
+  \qquad \text{(tức: tổng không được} \geq \lambda_0 + 1\text{)}
+\]
+cho mọi cặp $(i_1, i_2)$.
+
+Khi giảm $\lambda_0 \to \lambda_0 - 1$, chỉ cần thay đổi assumption:
+$\neg\sigma_{i_1 i_2, \lambda_0}$ cho mọi cặp.
+
+\end{tcolorbox}
+
+\subsubsection{Cấu trúc CNF}
+
+\begin{itemize}[nosep]
+  \item \textbf{Mệnh đề cố định} (thêm một lần duy nhất):
+  \begin{itemize}[nosep]
+    \item Biến $m_{ij}$, $s_{i_1 i_2 j}$, channeling: $3\binom{v}{2}b$ mệnh đề.
+    \item Exactly-$r$ cho mỗi hàng: dùng sequential counter.
+    \item Counter $\sigma$ cho mỗi cặp: $O(\text{UB} \cdot b)$ biến
+      và mệnh đề mỗi cặp.
+    \item Phá đối xứng hàng/cột.
+  \end{itemize}
+  \item \textbf{Assumptions} (thay đổi mỗi bước):
+  \begin{itemize}[nosep]
+    \item $\{\neg\sigma_{i_1 i_2, \lambda_0+1}\}$ cho mọi cặp
+      --- tổng cộng $\binom{v}{2}$ assumptions.
+  \end{itemize}
+\end{itemize}
+
+\subsubsection{Pseudocode}
+
+\begin{algorithm}[H]
+\caption{Incremental SAT cho OPD}
+\label{alg:incremental}
+\begin{algorithmic}[1]
+\Require Parameters $v, b, r$; cận dưới $\text{lb}$; cận trên $\text{UB}$
+\Ensure Ma trận tối ưu $M^*$, giá trị $\lambda^*$
+\State solver $\gets$ \textbf{new} SAT\_Solver() \Comment{Khởi tạo \textbf{một lần duy nhất}}
+\Statex \Comment{\textbf{Phần cố định:}}
+\State Tạo biến $m_{ij}$ ($i \in [v], j \in [b]$),\; $s_{i_1 i_2 j}$
+\ForAll{$i \in [v]$}
+    \State solver.add($\textsc{Exactly}(r, \{m_{i1},\ldots,m_{ib}\})$)
+\EndFor
+\ForAll{$(i_1,i_2)$ với $i_1 < i_2$}
+    \State solver.add($\textsc{Channeling}(m_{i_1}, m_{i_2}, s_{i_1 i_2})$)
+    \State Tạo counter $\sigma_{i_1 i_2, 1..\text{UB}}$ từ $s_{i_1 i_2, 1..b}$
+    \State solver.add($\textsc{SeqCounter}(\{s_{i_1 i_2 j}\}, \text{UB})$)
+\EndFor
+\State solver.add($\textsc{LexOrder}(m)$) \Comment{Phá đối xứng}
+\Statex \Comment{\textbf{Vòng lặp giảm dần:}}
+\State $\lambda_0 \gets \text{UB}$, $M^* \gets \texttt{None}$
+\While{$\lambda_0 \geq \text{lb}$}
+    \State assumes $\gets \{\neg\sigma_{i_1 i_2, \lambda_0+1}\}$ cho mọi $(i_1 < i_2)$
+    \If{solver.solve(assumptions=assumes) $=$ SAT}
+        \State $M^* \gets$ giải mã nghiệm
+        \State $\lambda_0 \gets \lambda_0 - 1$
+    \Else
+        \State \Return $M^*$, $\lambda^* = \lambda_0 + 1$
+    \EndIf
+    \Comment{Solver giữ nguyên learned clauses \& heuristics}
+\EndWhile
+\State \Return $M^*$, $\lambda^* = \text{lb}$
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Phân tích}
+
+\begin{itemize}[nosep]
+  \item \textbf{Solver chỉ khởi tạo một lần}: Tiết kiệm chi phí startup.
+  \item \textbf{Learned clauses tích luỹ}: Solver ngày càng ``thông minh''.
+    Đặc biệt, khi $\lambda_0$ giảm, các xung đột phát hiện ở bước trước
+    giúp cắt nhanh không gian tìm kiếm.
+  \item \textbf{Chi phí phụ}: Counter $\sigma$ cho $\text{UB}$ mức (thay vì $\lambda_0$ mức)
+    --- lớn hơn mỗi bước non-incremental nhưng chỉ xây \textbf{một lần}.
+  \item \textbf{So sánh}: Mỗi bước non-incremental tốn $O(\binom{v}{2}\lambda_0 b)$
+    cho cardinality; ở đây chỉ tốn $\binom{v}{2}$ assumptions.
+  \item \textbf{Yêu cầu}: SAT solver hỗ trợ IPASIR (CaDiCaL, Glucose, Kissat, \ldots).
+\end{itemize}
+
+\paragraph{Tại sao learned clauses vẫn hợp lệ?}
+Khi thay đổi assumptions, các mệnh đề cố định không thay đổi.
+Mọi learned clause là hệ quả logic của các mệnh đề cố định (kể cả
+counter $\sigma$), nên \textbf{luôn hợp lệ} bất kể giá trị assumptions.
+Điều này đảm bảo tính đúng đắn của phương pháp.
+
+\paragraph{Biến thể: Dùng guarded clauses thay vì counter đầy đủ.}
+Một cách khác: tại mỗi bước $t$, tạo assumption literal $\alpha_t$ và
+xây $\mathrm{AtMost}(\lambda_0, \ldots)$ ``được bảo vệ'' bởi $\alpha_t$.
+Mệnh đề cũ trở thành tautology khi $\alpha_t$ không còn là assumption.
+Cách này tiết kiệm bộ nhớ hơn counter đầy đủ nhưng tích luỹ nhiều
+mệnh đề ``chết'' hơn.
+
+
+% -------------------------------------------------------------------
+\subsection{MaxSAT (Tối ưu hoá trực tiếp)}
+\label{sec:maxsat}
+% -------------------------------------------------------------------
+
+\subsubsection{Ý tưởng}
+
+Thay vì giải nhiều bài toán quyết định, MaxSAT cho phép \textbf{mã hoá
+trực tiếp mục tiêu tối ưu} vào một công thức duy nhất.
+Ta sử dụng \textbf{Weighted Partial MaxSAT} (WPMS)~\cite{li2021maxsat}:
+\begin{itemize}[nosep]
+  \item \textbf{Hard clauses}: Phải thoả mãn (vi phạm $\Rightarrow$ vô nghiệm).
+  \item \textbf{Soft clauses}: Có thể vi phạm, mỗi vi phạm chịu
+    \textbf{trọng số}. Mục tiêu: cực tiểu tổng trọng số vi phạm.
+\end{itemize}
+
+\subsubsection{Mã hoá bài toán OPD}
+
+\begin{tcolorbox}[algobox, title={MaxSAT --- Biến và mệnh đề}]
+
+\textbf{Biến Boolean.}
+\begin{itemize}[nosep]
+  \item $m_{ij}$ ($i \in [v]$, $j \in [b]$): danh mục $i$ chọn tài sản $j$.
+  \item $s_{i_1 i_2 j}$: hai danh mục $(i_1, i_2)$ đều chọn tài sản $j$.
+  \item $t_k$ ($k = \text{lb}, \text{lb}{+}1, \ldots, r$): \textbf{biến ngưỡng},
+    $t_k = \top$ nghĩa là ``$\lambda \leq k$''.
+\end{itemize}
+
+\bigskip
+\noindent\textbf{Hard clauses} (phải thoả mãn).
+
+\begin{enumerate}[nosep, label=(H\arabic*)]
+  \item \textbf{Tổng hàng}: $\mathrm{Exactly}(r, \{m_{i1},\ldots,m_{ib}\})$
+    cho mỗi $i$.
+  \item \textbf{Channeling}: 3 mệnh đề kết nối $s_{i_1 i_2 j}$ với
+    $m_{i_1 j}, m_{i_2 j}$ cho mỗi cặp, mỗi $j$.
+  \item \textbf{Liên kết ngưỡng --- tích vô hướng}: Nếu $t_k = \top$
+    (tức $\lambda \leq k$), thì mọi cặp phải có tích vô hướng $\leq k$:
+    \begin{equation}
+      \neg t_k \;\lor\; \mathrm{AtMost}(k, \{s_{i_1 i_2 j}\}_{j=1}^{b})
+      \qquad \forall\; i_1 < i_2,\; k = \text{lb}, \ldots, r.
+      \label{eq:maxsat-coverage}
+    \end{equation}
+    \emph{Chi tiết mã hoá}: Dùng sequential counter tạo biến
+    $\sigma_{i_1 i_2, k+1}$; mệnh đề hard là
+    $(\neg t_k \lor \neg\sigma_{i_1 i_2, k+1})$.
+  \item \textbf{Đơn điệu ngưỡng}: $t_k \Rightarrow t_{k+1}$:
+    \begin{equation}
+      (\neg t_k \lor t_{k+1})
+      \qquad k = \text{lb}, \ldots, r{-}1.
+      \label{eq:maxsat-mono}
+    \end{equation}
+  \item \textbf{Phá đối xứng hàng/cột} (tuỳ chọn).
+\end{enumerate}
+
+\bigskip
+\noindent\textbf{Soft clauses} (tối ưu hoá).
+
+Mỗi biến $t_k$ là soft clause đơn vị $(t_k)$ với trọng số $w_k$:
+\begin{equation}
+  \text{soft: } (t_k) \quad \text{weight } w_k
+  \qquad k = \text{lb}, \ldots, r.
+  \label{eq:maxsat-soft}
+\end{equation}
+
+Nếu $t_k$ bị vi phạm (tức $t_k = \bot$, nghĩa là $\lambda > k$),
+ta chịu chi phí $w_k$.
+
+\end{tcolorbox}
+
+\paragraph{Chọn trọng số.}
+Hai cách phổ biến:
+\begin{itemize}[nosep]
+  \item \textbf{Trọng số đồng nhất}: $w_k = 1$, $\forall k$.
+    MaxSAT solver tối đa số $t_k$ đúng 
+    $\Rightarrow$ tối thiểu $k^*$ nhỏ nhất mà $t_{k^*} = \bot$.
+    Nhờ ràng buộc đơn điệu~\eqref{eq:maxsat-mono}, nghiệm có dạng
+    $t_{\text{lb}} = \cdots = t_{k^*-1} = \bot$,
+    $t_{k^*} = \cdots = t_r = \top$,
+    tương ứng $\lambda^* = k^*$.
+
+  \item \textbf{Trọng số luỹ thừa}: $w_k = 2^{r-k}$.
+    Ưu tiên mạnh việc thoả mãn $t_k$ nhỏ,
+    đảm bảo solver tìm $k^*$ nhỏ nhất trước.
+\end{itemize}
+
+\paragraph{Ví dụ minh hoạ (OPD$\langle 4,6,3 \rangle$).}
+Cận dưới $\text{lb}=1$, cận trên $r=3$. Biến ngưỡng: $t_1, t_2, t_3$.
+\begin{itemize}[nosep]
+  \item Hard: Nếu $t_1 = \top$ thì mọi cặp có overlap $\leq 1$.
+    Nếu $t_2 = \top$ thì overlap $\leq 2$. \ldots
+  \item Soft: $(t_1)$ weight 4, $(t_2)$ weight 2, $(t_3)$ weight 1 (luỹ thừa).
+  \item Solver tìm cách thoả $t_1 = t_2 = t_3 = \top$ (overlap $\leq 1$ cho
+    mọi cặp). Nếu được: $\lambda^* = 1$.
+\end{itemize}
+
+\subsubsection{Pseudocode}
+
+\begin{algorithm}[H]
+\caption{Weighted Partial MaxSAT cho OPD}
+\label{alg:maxsat}
+\begin{algorithmic}[1]
+\Require Parameters $v, b, r$; cận dưới $\text{lb}$; cận trên $\text{UB}$
+\Ensure Ma trận tối ưu $M^*$, giá trị $\lambda^*$
+\State solver $\gets$ \textbf{new} MaxSAT\_Solver()
+\Statex \Comment{\textbf{Hard clauses}}
+\ForAll{$i \in [v]$}
+    \State solver.add\_hard($\textsc{Exactly}(r, \{m_{i1},\ldots,m_{ib}\})$)
+\EndFor
+\ForAll{$(i_1,i_2)$ với $i_1 < i_2$}
+    \State solver.add\_hard($\textsc{Channeling}(m_{i_1}, m_{i_2}, s_{i_1 i_2})$)
+    \State Tạo counter $\sigma_{i_1 i_2, 1..\text{UB}}$ (hard)
+    \ForAll{$k = \text{lb}, \ldots, \text{UB}$}
+        \State solver.add\_hard$(\neg t_k \lor \neg\sigma_{i_1 i_2, k+1})$ \Comment{Coverage}
+    \EndFor
+\EndFor
+\ForAll{$k = \text{lb}, \ldots, \text{UB}{-}1$}
+    \State solver.add\_hard$(\neg t_k \lor t_{k+1})$ \Comment{Monotonicity}
+\EndFor
+\State solver.add\_hard($\textsc{LexOrder}(m)$) \Comment{Phá đối xứng}
+\Statex \Comment{\textbf{Soft clauses}}
+\ForAll{$k = \text{lb}, \ldots, \text{UB}$}
+    \State solver.add\_soft$(t_k, w_k)$
+\EndFor
+\Statex
+\State solver.solve()
+\State $M^* \gets$ giải mã nghiệm $m_{ij}$ từ solver
+\State $k^* \gets \min\{k : \text{solver.value}(t_k) = \top\}$
+\State \Return $M^*$, $\lambda^* = k^*$
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{Phân tích}
+
+\begin{itemize}[nosep]
+  \item \textbf{Một lần gọi solver duy nhất}: Không cần outer loop.
+  \item \textbf{Kích thước}: $O\bigl(\binom{v}{2} \cdot b \cdot \text{UB}\bigr)$ hard clauses
+    (coverage) $+$ $O(\text{UB} - \text{lb})$ soft clauses $+$ channeling + counter.
+  \item \textbf{Ưu điểm}: MaxSAT solver (RC2, Open-WBO, EvalMaxSAT, \ldots)
+    có kỹ thuật tối ưu nội bộ mạnh: \emph{core-guided search},
+    \emph{stratification}, \emph{OLL} --- không cần duyệt tất cả giá trị.
+  \item \textbf{Nhược điểm}: CNF lớn hơn (chứa counter cho \emph{mọi} mức $k$,
+    không chỉ $\lambda_0$ hiện tại). Có thể chậm hơn nếu
+    $\text{UB} - \text{lb}$ lớn.
+  \item \textbf{Phù hợp}: Instance nhỏ--trung bình với khoảng
+    $\text{UB} - \text{lb}$ hẹp.
+\end{itemize}
+
+
+% -------------------------------------------------------------------
+\subsection{So sánh ba phương pháp}
+\label{sec:opt-comparison}
+% -------------------------------------------------------------------
+
+\begin{table}[!ht]
+\centering
+\caption{So sánh ba phương pháp tối ưu hoá dựa trên SAT cho OPD.}
+\label{tab:opt-comparison}
+\small
+\begin{tabular}{p{2.8cm} p{3.6cm} p{3.6cm} p{3.6cm}}
+\toprule
+\textbf{Tiêu chí} & \textbf{Non-Incremental} & \textbf{Incremental SAT} & \textbf{MaxSAT} \\
+\midrule
+\textbf{Số lần gọi solver}
+  & $O(\text{UB}{-}\text{lb})$ lần, mỗi lần solver mới
+  & $O(\text{UB}{-}\text{lb})$ lần, cùng solver
+  & 1 lần duy nhất \\
+\addlinespace
+\textbf{Learned clauses}
+  & Mất sau mỗi bước
+  & Tích luỹ xuyên suốt
+  & Nội bộ MaxSAT solver \\
+\addlinespace
+\textbf{Kích thước CNF}
+  & $O(\binom{v}{2}\lambda_0 b)$ mỗi bước
+  & $O(\binom{v}{2}\text{UB}\cdot b)$ cố định
+  & $O(\binom{v}{2}\text{UB}\cdot b)$ tổng \\
+\addlinespace
+\textbf{Yêu cầu API}
+  & API cơ bản
+  & IPASIR (assumptions)
+  & WCNF (hard/soft) \\
+\addlinespace
+\textbf{Solver phù hợp}
+  & Kissat, Glucose
+  & CaDiCaL, Glucose
+  & RC2, Open-WBO, EvalMaxSAT \\
+\addlinespace
+\textbf{Độ phức tạp cài đặt}
+  & Đơn giản
+  & Trung bình
+  & Trung bình \\
+\addlinespace
+\textbf{Hiệu quả thực tế}
+  & Tốt cho instance nhỏ
+  & Tốt nhất cho instance trung bình--lớn
+  & Tốt khi UB$-$lb nhỏ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Hướng dẫn chọn phương pháp.}
+\begin{itemize}[nosep]
+  \item Nếu cần \textbf{cài đặt nhanh, đơn giản}: dùng \textbf{Non-Incremental}.
+  \item Nếu muốn \textbf{hiệu quả tốt nhất}: dùng \textbf{Incremental SAT}
+    (tận dụng learned clauses, đặc biệt khi bước UNSAT cuối khó).
+  \item Nếu muốn \textbf{một lần gọi, mã hoá gọn}: dùng \textbf{MaxSAT}
+    (nhưng cần cân nhắc kích thước khi UB$-$lb lớn).
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Dataset và tài liệu tham khảo}
+\label{sec:dataset}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\subsection{Nguồn dữ liệu}
+
+\begin{itemize}
+  \item \textbf{CSPLib Problem 065}~\cite{csplib}:
+    \url{https://www.csplib.org/Problems/prob065/} --- trang gốc của bài
+    toán, cung cấp mô hình MiniZinc, Essence, PyCSP3 và 23~instance.
+
+  \item \textbf{MiniZinc Challenge 2015}~\cite{minizinc2015}:
+    \url{http://www.minizinc.org/challenge2015/challenge.html} --- OPD
+    là một trong các benchmark. Solver local search (CBLS) đã thắng các
+    solver systematic trên bài này.
+\end{itemize}
+
+\subsection{Bộ instance benchmark}
+
+Bộ 23~instance (sẵn có ở định dạng MiniZinc và Essence trên CSPLib)
+bao gồm cả instance nhỏ dùng để test và instance kích thước thực tế
+trong tài chính. Bảng~\ref{tab:instances} liệt kê các instance và
+kết quả đã biết.
+
+\begin{table}[h!]
+\centering
+\caption{23~instance benchmark từ CSPLib prob065. $\text{lb}(\lambda)$ =
+cận dưới tính được~\cite{Sivertsson:MSc05, Flener:AOC08}.}
+\label{tab:instances}
+\begin{tabular}{rrrc|rrrc}
+\toprule
+$v$ & $b$ & $r$ & $\text{lb}(\lambda)$ &
+$v$ & $b$ & $r$ & $\text{lb}(\lambda)$ \\
+\midrule
+ 9 & 300 & 100 & 25  & 6  &  50 &  25 & 10 \\
+10 & 325 & 100 & 24  & 6  &  60 &  30 & 12 \\
+10 & 350 & 100 & 22  & 8  &  28 &  14 &  6 \\
+10 & 360 & 120 & 32  & 9  &  36 &  12 &  3 \\
+15 & 350 & 100 & 24  & 10 &  30 &   9 &  2 \\
+19 &  20 &   9 &  4  & 11 &  22 &  10 &  4 \\
+ 9 &  70 &  35 & 16  & 12 &  44 &  11 &  2 \\
+10 & 100 &  30 &  7  & 13 &  26 &   6 &  1 \\
+11 & 150 &  50 & 14  & 15 &  21 &   7 & 2$^*$ \\
+12 & 200 &  75 & 25  & 16 &  16 &   6 &  2 \\
+13 & 250 &  80 & 22  & 19 &  19 &   9 &  4 \\
+   &     &     &     & 10 &  37 &  14 &  5 \\
+\bottomrule
+\end{tabular}
+
+\medskip
+{\footnotesize $^*$ Với $\langle 15, 21, 7 \rangle$, nghiệm tốt nhất đã biết
+có $\lambda = 3$; chưa biết có nghiệm $\lambda = 2$ hay không.}
+\end{table}
+
+Trong 23~instance, 22~instance đã được giải tối ưu (cận dưới đạt được).
+Các instance lớn ($v \geq 250$, $b \leq 25$) là kích thước thực tế
+trong thiết kế CDO$^2$~\cite{Flener:CONS07:CDO2}.
+
+\subsection{Tài liệu tham khảo chính}
+
+\begin{itemize}
+  \item \textbf{Mô hình CP ban đầu:}
+    Flener, Pearson \& Reyna~\cite{Flener:CP04} giới thiệu bài toán OPD
+    lần đầu tại CP~2004, với mô hình ràng buộc và kỹ thuật phá đối xứng.
+
+  \item \textbf{Mô hình cải tiến và ứng dụng CDO$^2$:}
+    Flener et al.~\cite{Flener:CONS07:CDO2} trình bày chi tiết ứng dụng
+    tài chính (CDO$^2$), cải tiến mô hình bằng cận dưới và phá đối xứng
+    nâng cao.
+
+  \item \textbf{Cận dưới:}
+    Sivertsson~\cite{Sivertsson:MSc05} và
+    Sivertsson et al.~\cite{Flener:AOC08} chứng minh cận dưới cho
+    overlap giữa các tập con cùng cỡ.
+
+  \item \textbf{Local search:}
+    Ågren et al.~\cite{Agren:CP05} chỉ ra ưu thế của local search
+    cho bài toán nhiều đối xứng.
+    Lebbah~\cite{Lebbah:ENDM15, Lebbah:IJAMC15} dùng VNS (Variable
+    Neighborhood Search) giải OPD hiệu quả.
+
+  \item \textbf{Mã hoá SAT cho ràng buộc số:}
+    Sinz~\cite{sinz2005cardinality} đề xuất sequential counter ---
+    kỹ thuật mã hoá ràng buộc at-most-$k$ hiệu quả.
+    Bailleux \& Boufkhad~\cite{bailleux2003totalizer} đề xuất
+    totalizer encoding.
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plain}
+\bibliography{references}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\end{document}
